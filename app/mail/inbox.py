@@ -197,11 +197,19 @@ def check_inbox(s: Session, gmail, llm, now: datetime | None = None, lookback_da
     since = min(datetime.fromisoformat(meta.value), window) if meta else window
     since -= timedelta(minutes=10)                      # overlap; duplicates are skipped by gmail_id
     ids = gmail.search(f"after:{int(since.timestamp())} -in:drafts -in:chats")
+    # Parse everything first and handle our own sent mail before incoming mail, so a reply we already sent
+    # (from Gmail or a Claude session) is known when the supervisor's email is analysed: no duplicate draft.
+    new = []
     for mid in ids:
         r.fetched += 1
         if _already(s, mid):
             continue
-        e = parse_message(gmail.get(mid), gmail.me)
+        new.append(parse_message(gmail.get(mid), gmail.me))
+    new.sort(key=lambda e: (e.direction != "out", e.sent_at or datetime.min))
+    for e in new:
+        # Commit before every model call: the LLM cost log writes from its own session, and SQLite has one
+        # writer at a time, so an open write transaction here would block it ("database is locked").
+        s.commit()
         kind = relevance(s, e)
         if kind == "skip":
             r.skipped += 1
@@ -219,6 +227,7 @@ def check_inbox(s: Session, gmail, llm, now: datetime | None = None, lookback_da
             row.category = "auto_reply"
         if e.direction == "out" or e.auto_reply:
             continue
+        s.commit()
         try:
             a = llm.complete("analyse_email", _prompt(s, e, p), context=build_context("analyse_email"),
                              instructions=ANALYSE_INSTRUCTIONS, output=EmailAnalysis)
@@ -226,22 +235,38 @@ def check_inbox(s: Session, gmail, llm, now: datetime | None = None, lookback_da
             r.errors.append(f"{e.subject}: {exc}")
             continue
         r.analysed += 1
+        if answered(s, e):                             # we already replied in this thread after this email
+            a.needs_reply, a.reply_body = False, None
         if apply_analysis(s, row, e, p, a, now.date()):
             r.drafts += 1
         if a.close_position and p:
             r.closed.append(p.title)
+    s.commit()
     s.merge(Meta(key=LAST_CHECK, value=now.isoformat()))
     return r
+
+
+def answered(s: Session, e: ParsedEmail) -> bool:
+    """True when we already sent something in this thread after this email (no reply draft needed)."""
+    if not e.thread_id or not e.sent_at:
+        return False
+    return s.scalar(select(EmailMessage.id).where(EmailMessage.thread_id == e.thread_id,
+                                                  EmailMessage.direction == "out",
+                                                  EmailMessage.sent_at > e.sent_at)) is not None
 
 
 def retry_unprocessed(s: Session, gmail, llm, today: date) -> int:
     """Re-analyse incoming emails whose analysis failed last time."""
     n = 0
-    for row in s.scalars(select(EmailMessage).where(EmailMessage.processed.is_(False), EmailMessage.direction == "in")):
+    rows = list(s.scalars(select(EmailMessage).where(EmailMessage.processed.is_(False), EmailMessage.direction == "in")))
+    for row in rows:
         e = parse_message(gmail.get(row.gmail_id), gmail.me)
         p = s.get(Position, row.position_id) if row.position_id else None
+        s.commit()                                      # see check_inbox: no open write while the model runs
         a = llm.complete("analyse_email", _prompt(s, e, p), context=build_context("analyse_email"),
                          instructions=ANALYSE_INSTRUCTIONS, output=EmailAnalysis)
+        if answered(s, e):
+            a.needs_reply, a.reply_body = False, None
         apply_analysis(s, row, e, p, a, today)
         n += 1
     return n

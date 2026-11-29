@@ -111,3 +111,36 @@ def test_backfill_links_by_surname_and_learns_contact(db):
         p = s.get(Position, row.position_id)
         assert r.stored == 1 and p.title.startswith("Learning to Optimize") and row.processed
         assert "junqi.tang@bham.ac.uk" in [c.email for c in p.contacts]
+
+
+class CostLoggingLLM(FakeLLM):
+    """Like the real client: every call writes its cost from a separate session."""
+    def complete(self, task, prompt, **kw):
+        from app.db.base import session_scope
+        from app.db.models import LLMCall
+        with session_scope() as other:
+            other.add(LLMCall(task=task, model="m", input_tokens=1, output_tokens=1, cost_usd=0.0))
+        return super().complete(task, prompt, **kw)
+
+
+def test_no_lock_and_no_draft_when_we_already_replied(db):
+    """Our sent mail is stored first; the model's cost log must not wait on an open write (SQLite lock)."""
+    from app.db.base import session_scope
+    from app.db.models import LLMCall
+    from app.mail.inbox import check_inbox
+    with session_scope() as s:
+        p = _setup(s)
+        gmail = FakeGmail([
+            make_msg("in7", "t7", "Zhipeng Wang <zhipeng.wang@manchester.ac.uk>", ME, "Re: PhD",
+                     "Happy to chat next week.", datetime(2026, 11, 9, 9)),
+            make_msg("out7", "t7", ME, "zhipeng.wang@manchester.ac.uk", "Re: PhD",
+                     "Thank you, Tuesday works.", datetime(2026, 11, 9, 12)),
+            make_msg("x8", "t8", "dr.lee@essex.ac.uk", ME, "Your PhD question", "See the advert.",
+                     datetime(2026, 11, 9, 13)),
+        ])
+        llm = CostLoggingLLM({"email_relevance": [Relevance(relevant=False, reason="not a position")],
+                              "analyse_email": [_analysis(needs_reply=True, reply_body="Dear Dr Wang,\n\nThanks.")]})
+        r = check_inbox(s, gmail, llm, NOW)
+        assert r.analysed == 1 and r.drafts == 0                     # already answered: no duplicate draft
+        assert s.scalars(select(Draft)).all() == []
+        assert len(s.scalars(select(LLMCall)).all()) == 2

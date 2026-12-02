@@ -384,8 +384,15 @@ def main(argv=None):
             print("Telegram bot running. Ctrl+C to stop.")
             bot.run_forever()
     elif args.cmd == "serve":
-        from app.discovery.worker import serve
-        serve()
+        import logging
+        try:
+            from app.discovery.worker import serve
+            serve()
+        except Exception as exc:              # the agent could not start or stopped: tell his phone, then wait
+            logging.exception("phd serve stopped")
+            from app.ops.alerts import alert, wait_for_command
+            alert("روشن شدن agent", exc)
+            raise SystemExit(wait_for_command())
 
 
 if __name__ == "__main__":

@@ -272,3 +272,19 @@ phd portal-done 296 --reference ABC123
 phd portal-skip 296
 phd portal-run --limit 2    # the morning portal step now
 ```
+
+## Running on the laptop all day
+
+Double-click `run_agent.bat`. It runs `phd serve`, writes everything to `data/logs/serve.log`, and starts the
+agent again 60 seconds after it stops. On start the bot sends "agent روشن شد".
+
+- The daily run is a chain: inbox, jobs.ac.uk, FindAPhD, outreach, portals, review (afternoons: inbox only).
+  When a step raises, the chain stops there, the next steps do not run, Telegram gets "🚨 خطا در مرحله ..."
+  (every time), and the agent waits: scheduled runs are skipped until the fix. Small problems inside a step
+  (one advert, one email) are reported by the step and do not stop it.
+- After the fix, send `/restart`. The agent exits, `run_agent.bat` starts it with the new code, and the chain
+  goes on from the step that failed (a halt from an earlier day is dropped; that morning's run does it all).
+- If the agent cannot start at all, the alert arrives and `phd serve` waits for `/restart` or `/stop` instead
+  of exiting, so there is no restart loop.
+- `/stop` (asks to confirm) leaves `data/logs/STOP`; `run_agent.bat` then closes instead of starting the agent
+  again. Double-click `run_agent.bat` to start it again.

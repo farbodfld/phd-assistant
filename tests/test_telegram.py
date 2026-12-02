@@ -341,7 +341,7 @@ def test_menu_lists_every_command():
 
     api = MenuAPI()
     Bot(api, OWNER).setup_menu()
-    assert [c for c, _ in api.commands] == ["drafts", "new", "status", "portals", "done", "skip", "tasks", "show", "cancel", "help"]
+    assert [c for c, _ in api.commands] == ["drafts", "new", "status", "portals", "done", "skip", "tasks", "show", "cancel", "restart", "stop", "help"]
     assert all(d for _, d in COMMANDS)
 
 
@@ -350,3 +350,30 @@ def test_show_without_a_number_asks_for_it(db, folders):
     with session_scope() as s:
         bot.handle(s, _msg("/show"))
         assert "#27" in api.sent[-1][1]
+
+
+def test_restart_tells_him_and_exits_after_saving_the_offset(db, folders):
+    exits = []
+    api = FakeAPI()
+    bot = Bot(api, OWNER, sleep=lambda *_: None, exit=exits.append)
+    with session_scope() as s:
+        s.add(Meta(key="tg:baseline", value="x"))
+    api.updates = [dict(_msg("/restart"), update_id=41)]
+    bot.poll_once(timeout=0)
+    assert exits == [3]
+    assert "ریستارت" in api.sent[-1][1]
+    with session_scope() as s:
+        assert s.get(Meta, "tg:offset").value == 42      # the same /restart is not received again
+
+
+def test_stop_asks_first_then_leaves_the_flag_and_exits(db, folders, tmp_path, monkeypatch):
+    from app.ops import alerts
+    monkeypatch.setattr(alerts, "stop_flag", lambda: tmp_path / "STOP")
+    exits = []
+    api = FakeAPI()
+    bot = Bot(api, OWNER, sleep=lambda *_: None, exit=exits.append)
+    with session_scope() as s:
+        bot.handle(s, _msg("/stop"))
+        assert not exits and api.sent[-1][2][0][0][1] == "stopyes"     # nothing happens before he confirms
+        bot.handle(s, _cb("stopyes"))
+    assert exits == [4] and (tmp_path / "STOP").exists()

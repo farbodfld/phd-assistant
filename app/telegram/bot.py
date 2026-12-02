@@ -7,6 +7,7 @@ whether the stage is finished, checks the database and Gmail, and only then offe
 Nothing reaches a professor without Approve. Reports and tasks arrive grouped in one digest.
 """
 import logging
+import os
 import re
 import time
 from datetime import date, datetime, timezone
@@ -36,12 +37,14 @@ COMMANDS = [("drafts", "بررسی draftها، مرحله به مرحله"), ("n
             ("portals", "پورتال‌ها: پک‌های آماده و پیشنهادها"), ("done", "ثبت Submit پورتال: /done 301 مرجع"),
             ("skip", "اپلای نکردن پورتال: /skip 301"),
             ("tasks", "کارهایی که فقط خودت می‌تونی بکنی"), ("show", "نشون دادن یه draft با شماره‌ش"),
-            ("cancel", "لغو ویرایش"), ("help", "راهنما")]
+            ("cancel", "لغو ویرایش"), ("restart", "ریستارت agent (بعد از درست شدن یه باگ)"),
+            ("stop", "خاموش کردن کامل agent"), ("help", "راهنما")]
 HELP = ("هر سؤالی داری یا هر کاری می‌خوای، همینجا بنویس. مثلاً «کدوم پوزیشن‌ها این هفته deadline دارن؟» یا "
         "«ایمیل استاد پوزیشن #120 رو پیدا کردم: x@uni.ac.uk، براش ایمیل بنویس».\n"
         "برای حرف زدن درباره یه draft، روی پیامش Reply بزن. ایمیل فقط با دکمه ✅ Approve فرستاده میشه.\n\n"
         "دستورها:\n/drafts بررسی draftها، مرحله به مرحله\n/new گفتگوی تازه\n/show 27 نشون دادن draft شماره ۲۷\n"
-        "/portals پورتال‌ها\n/done 301 ABC123 ثبت Submit پورتال\n/skip 301 اپلای نمی‌کنم\n/status وضعیت\n/tasks کارهای تو\n/cancel لغو ویرایش")
+        "/portals پورتال‌ها\n/done 301 ABC123 ثبت Submit پورتال\n/skip 301 اپلای نمی‌کنم\n/status وضعیت\n/tasks کارهای تو\n/cancel لغو ویرایش\n"
+        "/restart ریستارت agent (حدود یه دقیقه طول می‌کشه)\n/stop خاموش کردن کامل agent")
 
 
 def n_fa(n: int) -> str:
@@ -97,11 +100,13 @@ def render(s, d: Draft, position_in_stage: str = "") -> tuple[str, str]:
 
 
 class Bot:
-    def __init__(self, api: TelegramAPI, owner_id: int, gmail_factory=None, llm_factory=None, sleep=time.sleep):
+    def __init__(self, api: TelegramAPI, owner_id: int, gmail_factory=None, llm_factory=None, sleep=time.sleep,
+                 exit=os._exit):
         self.api, self.owner = api, owner_id
         self._gmail_factory, self._llm_factory = gmail_factory, llm_factory
         self._gmail = None
         self._sleep = sleep
+        self._exit = exit
 
     # ------------------------------------------------------------------ helpers
     def gmail(self):
@@ -506,6 +511,14 @@ class Bot:
         if action == "no":
             self.tell("باشه، چیزی فرستاده نشد.")
             return
+        if action == "stopyes":
+            from app.ops.alerts import request_stop
+            request_stop()                       # run_agent.bat sees it and does not start the agent again
+            self.tell("⏹ agent خاموش شد. برای روشن کردن دوباره، روی run_agent.bat دابل‌کلیک کن.")
+            log.warning("stop requested from Telegram")
+            logging.shutdown()
+            self._exit(4)
+            return
         if action == "stage":
             self.present_stage(s, ref)
             return
@@ -594,6 +607,18 @@ class Bot:
                     s.delete(ed)
                     s.commit()
                 self.tell("ویرایش لغو شد.")
+            elif cmd == "/restart":
+                # The offset is already saved (poll_once), so this /restart is not received again after the
+                # restart. run_agent.bat starts `phd serve` again about a minute later, with the new code.
+                self.tell("🔄 agent داره ریستارت میشه. حدود یه دقیقه دیگه پیام «agent روشن شد» میاد.")
+                log.warning("restart requested from Telegram")
+                logging.shutdown()
+                self._exit(3)
+                return
+            elif cmd == "/stop":
+                self.say(fa("⏹ agent کامل خاموش بشه؟ تا وقتی خودت دوباره run_agent.bat رو اجرا نکنی، روشن نمیشه."),
+                         [[("✅ بله، خاموش کن", "stopyes"), ("انصراف", "no")]])
+                return
             elif cmd == "/new":
                 from app.chat.agent import reset
                 reset(s)

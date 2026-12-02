@@ -39,5 +39,7 @@ def run_forever(jobs: dict[str, tuple[list[str], Callable[[], None]]], tz: str):
             try:
                 log.info("running %s", name)
                 jobs[name][1]()
-            except Exception:
+            except Exception as exc:
                 log.exception("job %s failed", name)
+                from app.ops.alerts import alert
+                alert(name, exc)

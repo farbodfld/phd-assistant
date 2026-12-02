@@ -197,6 +197,10 @@ def inbox_check(now: datetime | None = None):
 # 08:00: inbox -> both sites -> outreach -> review in Telegram (replies, new emails, reminders).
 # 14:00, 17:00, 20:00: inbox only. One step at a time, each announced in Telegram, never interleaved.
 
+def _today() -> date:
+    return datetime.now(ZoneInfo(get_settings().timezone)).date()
+
+
 def _say(kind: str, text: str):
     """A line for Telegram. kind 'stage' marks the start or end of a step; 'review' opens the review."""
     with session_scope() as s:
@@ -224,60 +228,130 @@ def _inbox_summary(after_id: int, report) -> str:
     return head + ":\n\n" + "\n\n".join(texts)
 
 
-def inbox_round():
-    settings = get_settings()
-    hhmm = datetime.now(ZoneInfo(settings.timezone)).strftime("%H:%M")
+# Each run is a chain: every step uses what the steps before it did. When a step raises, the chain stops
+# there (the next steps do not run), Telegram gets the error, and the agent waits. After the fix, /restart
+# starts the agent again and the chain goes on from the step that failed (Meta 'pipeline:halt').
+# Small problems inside a step (one advert, one email) are reported by the step itself and do not stop it.
+
+def _inbox_step():
+    hhmm = datetime.now(ZoneInfo(get_settings().timezone)).strftime("%H:%M")
     _say("stage", f"📥 {hhmm} | شروع بررسی inbox")
     start = _last_notification_id()
-    try:
-        report = inbox_check()
-    except Exception as exc:
-        logging.exception("inbox check failed")
-        _say("stage", f"⚠️ بررسی inbox انجام نشد: {type(exc).__name__}")
-        return None
+    report = inbox_check()
     _say("report", _inbox_summary(start, report))
     _say("stage", "✅ بررسی inbox تموم شد")
-    return report
+
+
+def _discovery_step(source: str):
+    def run():
+        if source == "jobsac":
+            _say("stage", "🔎 شروع جستجوی پوزیشن‌های جدید: jobs.ac.uk و FindAPhD")
+        discover(scheduled=True, source=source)
+        if source == "findaphd":
+            _say("stage", "✅ جستجوی دو سایت تموم شد")
+    return run
+
+
+def _outreach_step():
+    _say("stage", "✉️ شروع آماده کردن ایمیل‌ها (جواب‌ها، ایمیل‌های جدید، یادآوری‌ها)")
+    outreach(review=False)
+
+
+def _portals_step():
+    _say("stage", "🗂 شروع آماده کردن پک پورتال‌ها")
+    rep = portals()
+    _say("stage", f"✅ پک پورتال‌ها: {len(rep.packed)} پک جدید، {rep.waiting} پورتال دیگه برای انتخاب تو")
+
+
+STEPS = {   # name -> (Persian label, function)
+    "inbox": ("بررسی inbox", _inbox_step),
+    "jobsac": ("جستجوی jobs.ac.uk", _discovery_step("jobsac")),
+    "findaphd": ("جستجوی FindAPhD", _discovery_step("findaphd")),
+    "outreach": ("آماده کردن ایمیل‌ها", _outreach_step),
+    "portals": ("آماده کردن پک پورتال‌ها", _portals_step),
+}
+RUNS = {"morning": ["inbox", "jobsac", "findaphd", "outreach", "portals"], "afternoon": ["inbox"]}
+
+
+def halted() -> dict | None:
+    with session_scope() as s:
+        m = s.get(Meta, "pipeline:halt")
+        return dict(m.value) if m and isinstance(m.value, dict) else None
+
+
+def _finish(run: str, today: date):
+    if run == "morning":
+        _say("review", "")                   # the review: replies, new emails, reminders, portals
+        with session_scope() as s:
+            s.merge(Meta(key="pipeline:morning", value=today.isoformat()))
+    else:
+        with session_scope() as s:
+            replies = s.scalar(select(func.count(Draft.id)).where(Draft.status == "pending", Draft.kind == "reply"))
+        if replies:
+            _say("review", "replies")           # straight to the replies written in this round
+
+
+def run_chain(run: str, start_at: str | None = None) -> bool:
+    """Run the steps of `run` in order, from `start_at`. Stops at the first step that raises. -> finished"""
+    from app.ops.alerts import alert
+    today = _today()
+    steps = RUNS[run]
+    if start_at in steps:
+        steps = steps[steps.index(start_at):]
+    for name in steps:
+        label, fn = STEPS[name]
+        try:
+            fn()
+        except Exception as exc:
+            logging.exception("%s failed; the %s run stops here", name, run)
+            with session_scope() as s:
+                s.merge(Meta(key="pipeline:halt", value={"date": today.isoformat(), "run": run, "step": name,
+                                                         "error": f"{type(exc).__name__}: {exc}"[:500]}))
+            _say("stage", f"⛔ {label} خطا داد و کار همینجا متوقف شد. مرحله‌های بعدی اجرا نمیشن تا مشکل درست بشه.")
+            alert(label, exc)
+            return False
+    with session_scope() as s:
+        m = s.get(Meta, "pipeline:halt")
+        if m:
+            s.delete(m)
+    _finish(run, today)
+    return True
+
+
+def _waiting(run: str) -> bool:
+    h = halted()
+    if h:
+        logging.warning("%s skipped: waiting for a fix of %s (send /restart after the fix)", run, h.get("step"))
+        return True
+    return False
 
 
 def morning():
-    """The whole morning run, in order. Drafts are not shown until everything is ready."""
-    settings = get_settings()
-    today = datetime.now(ZoneInfo(settings.timezone)).date()
-    inbox_round()
-    _say("stage", "🔎 شروع جستجوی پوزیشن‌های جدید: jobs.ac.uk و FindAPhD")
-    for source in ("jobsac", "findaphd"):
-        try:
-            discover(scheduled=True, source=source)
-        except Exception as exc:
-            logging.exception("%s discovery failed", source)
-            _say("stage", f"⚠️ جستجوی {source} انجام نشد: {type(exc).__name__}")
-    _say("stage", "✅ جستجوی دو سایت تموم شد")
-    _say("stage", "✉️ شروع آماده کردن ایمیل‌ها (جواب‌ها، ایمیل‌های جدید، یادآوری‌ها)")
-    try:
-        outreach(review=False)
-    except Exception as exc:
-        logging.exception("outreach failed")
-        _say("stage", f"⚠️ آماده کردن ایمیل‌ها انجام نشد: {type(exc).__name__}")
-    _say("stage", "🗂 شروع آماده کردن پک پورتال‌ها")
-    try:
-        rep = portals()
-        _say("stage", f"✅ پک پورتال‌ها: {len(rep.packed)} پک جدید، {rep.waiting} پورتال دیگه برای انتخاب تو")
-    except Exception as exc:
-        logging.exception("portals failed")
-        _say("stage", f"⚠️ آماده کردن پک پورتال‌ها انجام نشد: {type(exc).__name__}")
-    _say("review", "")                   # the review: replies, new emails, reminders, portals
-    with session_scope() as s:
-        s.merge(Meta(key="pipeline:morning", value=today.isoformat()))
+    """08:00: inbox, both sites, outreach, portals, then the review. Nothing runs while a step waits for a fix."""
+    if not _waiting("morning"):
+        run_chain("morning")
 
 
 def afternoon():
     """14:00, 17:00, 20:00: inbox only; offer the replies for review if any were drafted."""
-    inbox_round()
-    with session_scope() as s:
-        replies = s.scalar(select(func.count(Draft.id)).where(Draft.status == "pending", Draft.kind == "reply"))
-    if replies:
-        _say("review", "replies")               # straight to the replies written in this round
+    if not _waiting("afternoon"):
+        run_chain("afternoon")
+
+
+def resume() -> bool | None:
+    """At start: go on from the step that failed. A halt from an earlier day is dropped (today's morning run
+    does everything again). -> None when there was nothing to resume."""
+    h = halted()
+    if not h:
+        return None
+    if h.get("date") != _today().isoformat() or h.get("run") not in RUNS:
+        with session_scope() as s:
+            m = s.get(Meta, "pipeline:halt")
+            if m:
+                s.delete(m)
+        return None
+    _say("stage", f"🔁 ادامه کار از مرحله «{STEPS[h['step']][0]}»")
+    return run_chain(h["run"], start_at=h["step"])
 
 
 def serve():
@@ -285,16 +359,20 @@ def serve():
     settings = get_settings()
     logging.basicConfig(level=logging.INFO)
     logging.getLogger("httpx").setLevel(logging.WARNING)          # its request log prints the bot token
+    from app.ops.alerts import notify
     from app.telegram.bot import make_bot
     bot = make_bot()
     if bot is not None:                       # phase 6: drafts wait for Approve in Telegram
         threading.Thread(target=bot.run_forever, name="telegram", daemon=True).start()
     else:
         logging.warning("TELEGRAM_BOT_TOKEN not set: no Telegram bot (drafts stay in Gmail Drafts)")
+    notify("✅ agent روشن شد و کار می‌کنه.")
+    resumed = resume()
     now = datetime.now(ZoneInfo(settings.timezone))
     with session_scope() as s:
         done = s.get(Meta, "pipeline:morning")
-    if now.time() >= time.fromisoformat(settings.daily_run_time) and not (done and done.value == now.date().isoformat()):
+    if (resumed is None or (resumed and halted() is None)) and now.time() >= time.fromisoformat(settings.daily_run_time) \
+            and not (done and done.value == now.date().isoformat()):
         morning()                             # catch up a missed morning after a restart
     later = [t for t in settings.inbox_check_times if t != settings.daily_run_time]
     run_forever({"morning": ([settings.daily_run_time], morning), "inbox": (later, afternoon)}, settings.timezone)

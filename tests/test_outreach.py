@@ -348,3 +348,21 @@ def test_an_email_never_claims_an_attachment_that_is_missing(db, folders):
         assert any(i.startswith("missing transcripts") for i in d.issues)
         assert any("transcript is attached" in i for i in d.issues)
         assert any("statement is attached" in i for i in d.issues)
+
+
+def test_meeting_suggested_by_the_advert_is_left_to_farbod(db, folders):
+    with session_scope() as s:
+        p = _pos(s)
+        llm = FakeLLM({"initial_email": [_email(advert_suggests_meeting=True)]})
+        d = draft_initial(s, p, llm, TODAY)
+        from app.outreach.initial import INSTRUCTIONS
+        assert "Never ask for a meeting" in INSTRUCTIONS
+        assert any("صحبت کنی" in n for n in d.notes) and not d.issues
+
+
+def test_a_meeting_request_in_a_first_email_is_an_issue(db, folders):
+    with session_scope() as s:
+        p = _pos(s)
+        body = BODY.replace("it fits my work.", "it fits my work. I would be grateful for a short conversation.")
+        d = draft_initial(s, p, FakeLLM({"initial_email": [_email(body=body)]}), TODAY)
+        assert any(i.startswith("meeting:") for i in d.issues)

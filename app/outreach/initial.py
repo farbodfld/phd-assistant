@@ -25,6 +25,9 @@ class InitialEmail(BaseModel):
     subject: str = Field(default="", description="Names this one project")
     body: str = Field(default="", description="The email, 150 to 250 words, greeting and sign-off included")
     funding_question_added: bool = Field(default=False, description="True if a funding question was added")
+    advert_suggests_meeting: bool = Field(default=False, description="True when the advert itself suggests or "
+                                          "invites a conversation, call or meeting with the supervisor before "
+                                          "applying. The body still never asks for one; Farbod decides.")
     needs_statement: bool = Field(default=False, description="The advert asks enquiries or applications by email "
                                   "to include a personal statement / cover letter")
     needs_proposal: bool = Field(default=False, description="The advert asks for a research proposal with the enquiry")
@@ -47,6 +50,9 @@ Address the named recipient (e.g. "Dear Dr Smith,"; "Dear Professor Smith,"); if
 "Dear Professor," only as a last resort. Name the project in the subject. 150 to 250 words.
 Show why his real work fits this project, sell him confidently, acknowledge a gap in one clause and reframe it.
 Close with forward momentum: ready to apply formally, CV attached, happy to send transcripts.
+Never ask for a meeting, call, chat or conversation, and never offer one. If the advert itself suggests talking to
+the supervisor before applying, set advert_suggests_meeting true, but still leave any meeting request out of the
+body: Farbod decides whether to add one.
 Set needs_statement, needs_proposal and needs_transcripts from what the advert asks to include with the email.
 Say an item is attached only if it is listed under "Will be attached" below; for anything else the advert asks
 for that is not available, offer to send it ("I would be happy to send my transcripts").
@@ -182,6 +188,9 @@ def draft_initial(s: Session, p: Position, llm, today: date, fetcher=None) -> Dr
         notes.insert(0, f"این ایمیل به یه آدرس عمومی ({email}) میره، چون آدرس شخصی supervisor تو آگهی نبود.")
     if e.funding_question_added:
         notes.insert(0, "یه سؤال کوتاه درباره پوشش fee بین‌المللی به ایمیل اضافه شد.")
+    if e.advert_suggests_meeting:
+        notes.insert(0, "آگهی پیشنهاد کرده قبل از اپلای با استاد صحبت کنی. درخواست جلسه تو ایمیل نیست؛ اگه "
+                        "می‌خوای اضافه بشه، draft رو edit کن.")
 
     if not any((c.email or "").lower() == email for c in p.contacts):
         p.contacts.append(Contact(name=name or email, email=email))

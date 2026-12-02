@@ -7,7 +7,7 @@ from app.knowledge.loader import load_profile
 
 @dataclass
 class Issue:
-    kind: str       # dash | fabrication | tone | forbidden
+    kind: str       # dash | fabrication | tone | meeting | forbidden
     message: str
     snippet: str
 
@@ -40,6 +40,27 @@ _TONE = [
     (r"\bis it worth (?:my )?applying\b", "asks the supervisor whether to apply"),
     (r"\bi am not sure (?:if|whether) i\b", "sounds unsure of himself"),
 ]
+
+
+# Farbod's rule (1 Dec 2026): emails to supervisors never ask for a meeting, call or conversation. Only when the
+# advert itself suggests talking to the supervisor, and only after Farbod approves, may a draft ask for one.
+_MEETING = [
+    r"\b(?:short|brief|quick|informal|online|virtual|zoom|teams|video|phone)\s+(?:conversation|chat|call|meeting|discussion)\b",
+    r"\b(?:a|an)\s+(?:conversation|chat|call|meeting)\s+(?:with you|about the project|to discuss)\b",
+    r"\b(?:meet|speak|talk|chat)\s+(?:with|to)\s+you\b",
+    r"\b(?:arrange|schedule|set up|book)\s+(?:a\s+)?(?:time|call|meeting|chat|conversation)\b",
+    r"\bwould you be available\b",
+    r"\b(?:opportunity|chance)\s+to\s+(?:discuss|speak|talk|meet)\b",
+]
+
+
+def find_meeting_requests(text: str) -> list[Issue]:
+    out = []
+    for pat in _MEETING:
+        for m in re.finditer(pat, text, re.I):
+            out.append(Issue("meeting", "asks the supervisor for a meeting or call; not allowed unless the advert "
+                                        "suggests it and Farbod approved", _snip(text, m)))
+    return out
 
 
 def find_tone_problems(text: str) -> list[Issue]:
@@ -76,5 +97,5 @@ def find_fabrications(text: str) -> list[Issue]:
 def check_outgoing_text(text: str, *, outreach: bool = False) -> list[Issue]:
     issues = find_dash_connectors(text) + find_fabrications(text)
     if outreach:
-        issues += find_tone_problems(text)
+        issues += find_tone_problems(text) + find_meeting_requests(text)
     return issues

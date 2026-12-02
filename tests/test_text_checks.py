@@ -38,3 +38,16 @@ def test_tone():
 
 def test_combined():
     assert check_outgoing_text("Fine text, with commas.", outreach=True) == []
+
+
+def test_meeting_requests_are_flagged_in_outreach_only():
+    from app.rules.text_checks import find_meeting_requests
+    for s in ["I would be grateful for a short conversation about the project.",
+              "Would you be available for a quick call next week?",
+              "I would welcome the opportunity to discuss the project with you.",
+              "Could we arrange a meeting?", "I would love to speak with you."]:
+        assert find_meeting_requests(s), s
+    assert not find_meeting_requests("I am ready to submit a formal application, and my CV is attached.")
+    text = "I would be grateful for a short conversation about the project."
+    assert [i.kind for i in check_outgoing_text(text, outreach=True)] == ["meeting"]
+    assert check_outgoing_text(text) == []          # replies may accept a meeting the supervisor offered

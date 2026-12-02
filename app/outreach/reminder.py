@@ -17,7 +17,8 @@ class ReminderEmail(BaseModel):
 
 INSTRUCTIONS = """Write reminder number {n} for this PhD enquiry, following SOP 20. It is a reply in the same
 thread. Greeting with the supervisor's name if known, then only: whether they had a chance to read the earlier
-email, and whether there is any update. No re-pitch, no mention of submitting, no offer of calls or proposals.
+email, and whether there is any update. No re-pitch, no mention of submitting, no request or offer of a meeting,
+call or conversation, no offer of proposals.
 2 to 4 sentences. Sign off exactly:
 Best regards,
 Farbod Fooladi

@@ -47,7 +47,9 @@ ANALYSE_INSTRUCTIONS = """You handle Farbod's PhD-search email. Analyse the NEW 
 - needs_reply / reply_body: reply when politeness or the conversation requires it (questions, positive
   replies, document requests, rejections deserve a short thank-you that may ask about other funded positions).
   Admin notices and automated emails need no reply. Follow the SOPs: confident tone, no dash connectors,
-  only facts from the verified profile, never ask whether he should apply. If documents are requested, say they
+  only facts from the verified profile, never ask whether he should apply. Never ask for or propose a meeting,
+  call or conversation; only when the supervisor has offered one, accept it or confirm a time (leave the choice
+  of day and time as a note for Farbod in reply_notes). If documents are requested, say they
   are attached and list them in reply_notes.
 - summary_fa, user_tasks, reply_notes: Persian. status_note, insights, reply_body: English.
 """

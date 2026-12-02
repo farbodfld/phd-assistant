@@ -6,5 +6,6 @@
   with the same supervisor get two separate reminders, each in its own thread.
 - Short and neutral: ask only whether they had a chance to read the earlier email and whether
   there is any update.
-- Do not re-pitch his background, do not say he is about to submit, do not offer calls or proposals.
+- Do not re-pitch his background, do not say he is about to submit, do not ask for or offer calls,
+  meetings or proposals.
 - 2 to 4 sentences.

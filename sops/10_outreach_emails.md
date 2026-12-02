@@ -17,6 +17,9 @@ supervisor want him as a student.
 
 ## Never
 - "Should I apply?", "Do you recommend I apply?", "Should I strengthen X first?"
+- A request or offer of a meeting, call, chat or "short conversation" (Farbod's rule, 1 Dec 2026).
+  Only when the advert itself suggests talking to the supervisor before applying: leave it out of
+  the draft, tell Farbod in the Telegram preview, and add it only after he approves.
 - Re-using a generic paragraph across professors.
 - Claims not in profile.yaml.
 
